@@ -3,13 +3,54 @@ Core Infrastructure Settings and Environment Validation Schema.
 Configured via Pydantic Settings v2.
 """
 from typing import List, Literal, Optional, Self
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from pydantic import (
     Field,
     PostgresDsn,
     RedisDsn,
+    field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def normalize_asyncpg_postgres_dsn(dsn: str) -> str:
+    """
+    Normalize a PostgreSQL connection string for SQLAlchemy + asyncpg (including Neon/Render URLs).
+
+    Applies three adjustments:
+    1. Converts `postgres://` or `postgresql://` scheme to `postgresql+asyncpg://`.
+    2. Replaces `sslmode=...` with `ssl=...` (e.g. `sslmode=require` -> `ssl=require`), since
+       `asyncpg` expects `ssl` rather than libpq's `sslmode`.
+    3. Removes `channel_binding` query parameters (e.g. `channel_binding=require`), which
+       `asyncpg.connect()` rejects as an unexpected keyword argument.
+    """
+    raw = dsn.strip()
+    if not raw:
+        return raw
+
+    parts = urlsplit(raw)
+    scheme = parts.scheme.lower()
+    if scheme in ("postgres", "postgresql"):
+        scheme = "postgresql+asyncpg"
+
+    query_params = parse_qsl(parts.query, keep_blank_values=True)
+    has_ssl = any(k.lower() == "ssl" for k, _ in query_params)
+    normalized_params = []
+    for key, value in query_params:
+        lower_key = key.lower()
+        if lower_key == "channel_binding":
+            # asyncpg rejects libpq's channel_binding keyword argument
+            continue
+        if lower_key == "sslmode":
+            if not has_ssl:
+                normalized_params.append(("ssl", value))
+                has_ssl = True
+            continue
+        normalized_params.append((key, value))
+
+    new_query = urlencode(normalized_params)
+    return urlunsplit((scheme, parts.netloc, parts.path, new_query, parts.fragment))
 
 
 class Settings(BaseSettings):
@@ -92,15 +133,31 @@ class Settings(BaseSettings):
         description="CharmHealth EHR FHIR R4 endpoint",
     )
 
+    @field_validator("POSTGRES_DSN", mode="before")
+    @classmethod
+    def normalize_postgres_dsn(cls, v: Optional[str | PostgresDsn]) -> Optional[str | PostgresDsn]:
+        """Normalize raw Neon/Postgres DSNs (scheme + asyncpg SSL params) on load."""
+        if v is None:
+            return None
+        if isinstance(v, str) and not v.strip():
+            return None
+        return normalize_asyncpg_postgres_dsn(str(v))
+
     @model_validator(mode="after")
     def assemble_dynamic_connections(self) -> Self:
-        # Re-compute POSTGRES_DSN if server/db/user was provided or default
-        if self.POSTGRES_DSN is None or self.POSTGRES_SERVER != "localhost":
+        # Preserve an explicitly configured non-localhost POSTGRES_DSN (e.g., Neon URL on Render
+        # where POSTGRES_SERVER is left unset). Otherwise assemble from POSTGRES_* components.
+        dsn_str_current = str(self.POSTGRES_DSN) if self.POSTGRES_DSN is not None else ""
+        if self.POSTGRES_DSN is None or (
+            self.POSTGRES_SERVER != "localhost" and "localhost" in dsn_str_current
+        ):
             dsn_str = (
                 f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@"
                 f"{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
             )
-            self.POSTGRES_DSN = PostgresDsn(dsn_str)
+            self.POSTGRES_DSN = PostgresDsn(normalize_asyncpg_postgres_dsn(dsn_str))
+        else:
+            self.POSTGRES_DSN = PostgresDsn(normalize_asyncpg_postgres_dsn(dsn_str_current))
 
         auth = f":{self.REDIS_PASSWORD}@" if self.REDIS_PASSWORD else ""
         if self.CELERY_BROKER_DSN is None or self.REDIS_HOST != "localhost":

@@ -8,11 +8,11 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
-from core.infrastructure.config import settings
+from core.infrastructure.config import normalize_asyncpg_postgres_dsn, settings
 
 # Async PostgreSQL Engine with NullPool to prevent event loop / thread binding issues
 engine = create_async_engine(
-    str(settings.POSTGRES_DSN),
+    normalize_asyncpg_postgres_dsn(str(settings.POSTGRES_DSN)),
     echo=False,
     poolclass=NullPool,
 )

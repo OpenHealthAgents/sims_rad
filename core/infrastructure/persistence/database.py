@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
-from core.infrastructure.config import settings
+from core.infrastructure.config import normalize_asyncpg_postgres_dsn, settings
 
 _engine: AsyncEngine | None = None
 _session_maker: async_sessionmaker[AsyncSession] | None = None
@@ -19,7 +19,7 @@ def get_async_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         _engine = create_async_engine(
-            str(settings.POSTGRES_DSN),
+            normalize_asyncpg_postgres_dsn(str(settings.POSTGRES_DSN)),
             echo=False,
             poolclass=NullPool,
         )

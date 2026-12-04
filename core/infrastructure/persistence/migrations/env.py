@@ -13,7 +13,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from core.infrastructure.config import settings
+from core.infrastructure.config import normalize_asyncpg_postgres_dsn, settings
 from core.infrastructure.persistence.models import Base
 
 # this is the Alembic Config object, which provides
@@ -29,11 +29,8 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
-    # Ensure postgresql+asyncpg driver format for async alembic runner
-    raw_dsn = str(settings.POSTGRES_DSN)
-    if raw_dsn.startswith("postgresql://"):
-        return raw_dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
-    return raw_dsn
+    # Ensure postgresql+asyncpg driver format and asyncpg-compatible TLS parameters
+    return normalize_asyncpg_postgres_dsn(str(settings.POSTGRES_DSN))
 
 
 def run_migrations_offline() -> None:
