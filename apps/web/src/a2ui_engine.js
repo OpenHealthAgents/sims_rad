@@ -26,9 +26,13 @@ export class A2UIEngine {
   /**
    * Initialize A2UI Engine and register the widget catalog.
    */
-  async init(apiBaseUrl = "http://localhost:8000") {
+  async init(apiBaseUrl = null) {
     console.log("[A2UI Engine] Initializing MessageProcessor and Component Catalog...");
-    this.apiBaseUrl = apiBaseUrl;
+    const resolvedBaseUrl =
+      apiBaseUrl ||
+      (typeof import.meta !== "undefined" && import.meta.env && import.meta.env.VITE_API_URL) ||
+      "http://localhost:8000";
+    this.apiBaseUrl = resolvedBaseUrl.replace(/\/+$/, "");
 
     // 1. Initialize A2UI MessageProcessor with relaxed validation for flexible clinical widgets
     this.processor = new MessageProcessor({
