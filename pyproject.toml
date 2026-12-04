@@ -7,7 +7,7 @@ name = "sims-radiology-platform"
 version = "0.1.0"
 description = "SIMS Radiology AI Operating Agentic Platform following strict Clean Architecture"
 readme = "README.md"
-requires-python = ">=3.11,<4.0"
+requires-python = ">=3.12,<3.14"
 license = { text = "Apache-2.0" }
 authors = [
     { name = "SIMS Radiology AI Engineering Team", email = "ai-eng@sims-radiology.internal" }
@@ -21,7 +21,7 @@ dependencies = [
     "langgraph>=0.2.0",
     "langchain>=0.2.0",
     "langchain-core>=0.2.0",
-    "nemoguardrails>=0.10.0",
+    "nemoguardrails>=0.25.0",
     "langfuse>=2.50.0",
     "celery>=5.4.0",
     "redis>=5.0.0",
