@@ -62,3 +62,23 @@ def test_settings_preserves_explicit_neon_postgres_dsn():
         "postgresql+asyncpg://neondb_owner:supersecret@ep-cool-pooler.us-east-1.aws.neon.tech/"
         "neondb?ssl=require"
     )
+
+
+def test_settings_resilient_to_render_env_edge_cases(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", '"prod"')
+    monkeypatch.setenv("CORS_ORIGINS", "https://sims-web.onrender.com, https://sims.internal")
+    monkeypatch.setenv(
+        "POSTGRES_DSN",
+        "psql 'postgresql://neondb_owner:pw@ep-test.aws.neon.tech/neondb?sslmode=require&channel_binding=require'",
+    )
+    monkeypatch.setenv("POSTGRES_PORT", "")
+    monkeypatch.setenv("REDIS_PORT", "")
+    monkeypatch.setenv("LANGFUSE_ENABLED", "")
+
+    s = Settings(_env_file=None)
+    assert s.ENVIRONMENT == "production"
+    assert s.CORS_ORIGINS == ["https://sims-web.onrender.com", "https://sims.internal"]
+    assert str(s.POSTGRES_DSN) == "postgresql+asyncpg://neondb_owner:pw@ep-test.aws.neon.tech/neondb?ssl=require"
+    assert s.POSTGRES_PORT == 5432
+    assert s.REDIS_PORT == 6379
+    assert s.LANGFUSE_ENABLED is True

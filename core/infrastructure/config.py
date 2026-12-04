@@ -2,7 +2,8 @@
 Core Infrastructure Settings and Environment Validation Schema.
 Configured via Pydantic Settings v2.
 """
-from typing import List, Literal, Optional, Self
+import json
+from typing import Annotated, Any, List, Literal, Optional, Self
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from pydantic import (
     Field,
@@ -11,21 +12,26 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 def normalize_asyncpg_postgres_dsn(dsn: str) -> str:
     """
     Normalize a PostgreSQL connection string for SQLAlchemy + asyncpg (including Neon/Render URLs).
 
-    Applies three adjustments:
-    1. Converts `postgres://` or `postgresql://` scheme to `postgresql+asyncpg://`.
-    2. Replaces `sslmode=...` with `ssl=...` (e.g. `sslmode=require` -> `ssl=require`), since
+    Applies four adjustments:
+    1. Strips surrounding quotes and optional leading `psql ` prefix (common when copying from Neon).
+    2. Converts `postgres://` or `postgresql://` scheme to `postgresql+asyncpg://`.
+    3. Replaces `sslmode=...` with `ssl=...` (e.g. `sslmode=require` -> `ssl=require`), since
        `asyncpg` expects `ssl` rather than libpq's `sslmode`.
-    3. Removes `channel_binding` query parameters (e.g. `channel_binding=require`), which
+    4. Removes `channel_binding` query parameters (e.g. `channel_binding=require`), which
        `asyncpg.connect()` rejects as an unexpected keyword argument.
     """
     raw = dsn.strip()
+    if raw.lower().startswith("psql "):
+        raw = raw[5:].strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'"):
+        raw = raw[1:-1].strip()
     if not raw:
         return raw
 
@@ -71,7 +77,7 @@ class Settings(BaseSettings):
         default="development"
     )
     API_V1_STR: str = Field(default="/api/v1")
-    CORS_ORIGINS: List[str] = Field(default=["*"])
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = Field(default=["*"])
 
     # Security & Authentication
     SECRET_KEY: str = Field(
@@ -133,14 +139,77 @@ class Settings(BaseSettings):
         description="CharmHealth EHR FHIR R4 endpoint",
     )
 
+    @field_validator("ENVIRONMENT", mode="before")
+    @classmethod
+    def normalize_environment(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            cleaned = v.strip().strip('"').strip("'").lower()
+            aliases = {"prod": "production", "dev": "development", "stage": "staging"}
+            return aliases.get(cleaned, cleaned or "development")
+        return v
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, v: Any) -> List[str]:
+        if v is None:
+            return ["*"]
+        if isinstance(v, list):
+            return [str(item).strip() for item in v if str(item).strip()] or ["*"]
+        if isinstance(v, str):
+            cleaned = v.strip()
+            if not cleaned:
+                return ["*"]
+            if cleaned.startswith("["):
+                try:
+                    parsed = json.loads(cleaned)
+                    if isinstance(parsed, list):
+                        return [str(item).strip() for item in parsed if str(item).strip()] or ["*"]
+                except json.JSONDecodeError:
+                    pass
+            return [item.strip().strip('"').strip("'") for item in cleaned.split(",") if item.strip()] or ["*"]
+        return ["*"]
+
+    @field_validator("POSTGRES_PORT", mode="before")
+    @classmethod
+    def default_empty_pg_port(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            cleaned = v.strip().strip('"').strip("'")
+            return 5432 if not cleaned else cleaned
+        return v
+
+    @field_validator("REDIS_PORT", mode="before")
+    @classmethod
+    def default_empty_redis_port(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            cleaned = v.strip().strip('"').strip("'")
+            return 6379 if not cleaned else cleaned
+        return v
+
+    @field_validator("ACCESS_TOKEN_EXPIRE_MINUTES", mode="before")
+    @classmethod
+    def default_empty_token_ttl(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            cleaned = v.strip().strip('"').strip("'")
+            return 60 * 24 if not cleaned else cleaned
+        return v
+
+    @field_validator("LANGFUSE_ENABLED", mode="before")
+    @classmethod
+    def default_empty_langfuse_enabled(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            cleaned = v.strip().strip('"').strip("'")
+            return True if not cleaned else cleaned
+        return v
+
     @field_validator("POSTGRES_DSN", mode="before")
     @classmethod
     def normalize_postgres_dsn(cls, v: Optional[str | PostgresDsn]) -> Optional[str | PostgresDsn]:
         """Normalize raw Neon/Postgres DSNs (scheme + asyncpg SSL params) on load."""
         if v is None:
             return None
-        if isinstance(v, str) and not v.strip():
-            return None
+        if isinstance(v, str):
+            normalized = normalize_asyncpg_postgres_dsn(v)
+            return normalized or None
         return normalize_asyncpg_postgres_dsn(str(v))
 
     @model_validator(mode="after")
